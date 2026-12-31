@@ -467,13 +467,26 @@ class LifecycleTests(IsolatedTest):
         self.assertEqual(saved["queued"], [{**queued, "error": "写入失败"}])
 
         started = threading.Event()
+
+        def worker(run):
+            started.set()
+
         with (
-            patch.object(llm, "run_turn", side_effect=lambda _: started.set()),
+            patch.object(llm, "run_turn", side_effect=worker) as retried,
             patch.object(agent, "_send_queued_later", _REAL_SEND_QUEUED),
         ):
             self.assertTrue(agent.retry_queue(cid, "older"))
             self.assertTrue(started.wait(2))
+            # ApiRun persists the final status after run_turn returns. Keep the
+            # isolated paths in place until that write has finished.
+            run = retried.call_args.args[0]
+            run.thread.join(timeout=3)
+            self.assertFalse(run.thread.is_alive())
+            retried.assert_called_once()
         saved = agent.load(cid)
+        self.assertEqual(saved["messages"][-1]["status"], "done")
+        self.assertEqual(saved["messages"][:-2], chat["messages"])
+        self.assertEqual((agent.image_dir(cid) / image).read_bytes(), b"image fixture")
         self.assertEqual(saved["queued"], [])
         self.assertEqual(saved["messages"][-2], {"role": "user", "text": queued["text"],
                                                   "source": "twitter", "images": [image]})
