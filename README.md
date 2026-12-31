@@ -128,7 +128,7 @@ XHS_BROWSER_TEST=1 .venv/bin/python -m unittest discover -s tests -p test_fronte
 1. **登录小红书**：点「扫码登录小红书」会弹出一个 Chrome 窗口，用小红书 App 扫码即可。登录状态保存在 `data/profile`，一般能保持很久；过期了，助手会在对话里提示你重新扫码。
 2. **选大模型**：装了并登录了 Claude Code 的会自动使用它，其次是 Codex；都没有的话，会提示你在「设置」里填 API Key。
 
-**Twitter（X）调研**。点侧栏的「登录 X」，在弹出的 Chrome 中登录自己的 X 账号。在 Mac 上用默认的 Google Chrome 首次登录时，看到 X 首页后，在该专用窗口按 ⌘Q 退出，助手会重新打开窗口确认登录。专用配置保存在数据目录的 `twitter-chrome`，其他平台和原有登录继续使用 `twitter-profile`。发「在 X 上搜索某个话题」或粘贴 `x.com`、`twitter.com` 的原帖链接。搜索和读帖会打开可见的 Chrome 窗口，回答可以引用原帖。只提问、不指定来源时，仍默认查小红书。
+**Twitter（X）调研**。点侧栏的「登录 X」，在弹出的 Chrome 中登录自己的 X 账号。在 Mac 上用默认的 Google Chrome 首次登录时，看到 X 首页后，在该专用窗口按 ⌘Q 退出，助手会重新打开窗口确认登录。专用配置保存在数据目录的 `twitter-chrome`，其他平台和原有登录继续使用 `twitter-profile`。发「在 X 上搜索某个话题」或粘贴 `x.com`、`twitter.com` 的原帖链接。搜索和读帖默认在后台运行，可在「设置 → 浏览器窗口」选择「显示浏览器窗口」，回答可以引用原帖。只提问、不指定来源时，仍默认查小红书。
 
 ## 命令行
 
@@ -198,7 +198,7 @@ packaging/macos_sign_notarize.sh "dist/XHS Research Agent.app" dist/app.dmg   # 
 - 同一时间只有一个浏览器实例在运行
 - 这些上限是固定的，不提供调高的设置
 
-「设置 → 抓取方式」里可以选择「显示浏览器窗口」，抓取时会显示 Chrome 窗口，能看到助手的每一步操作。
+「设置 → 浏览器窗口」默认选择「后台运行」。选择「显示浏览器窗口」后，下次读取小红书或 X 时会显示 Chrome 窗口。
 
 `./xhs limits` 可以查看剩余额度和暂停状态。
 

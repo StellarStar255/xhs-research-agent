@@ -11,7 +11,7 @@ from email.utils import parsedate_to_datetime
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
-from . import paths, scraper
+from . import paths, scraper, settings
 from .persistence import atomic_json, file_lock, read_json
 
 HOME = "https://x.com"
@@ -34,17 +34,35 @@ class BrowseError(RuntimeError):
     pass
 
 
-def login_state():
+def login_info():
     try:
-        state = read_json(paths.DATA_DIR / "twitter-login.json")
+        value = read_json(paths.DATA_DIR / "twitter-login.json")
     except (OSError, ValueError):
-        return None
-    return state if state in ("done", "expired") else None
+        return None, ""
+    if isinstance(value, dict) and value.get("state") == "done":
+        name = value.get("nickname")
+        return "done", name if isinstance(name, str) else ""
+    # Older releases stored just the state string.
+    return (value if value in ("done", "expired") else None), ""
 
 
-def _save_login_state(state):
-    if login_state() != state:
-        atomic_json(paths.DATA_DIR / "twitter-login.json", state)
+def login_state():
+    return login_info()[0]
+
+
+def _save_login_state(state, nickname=""):
+    if login_info() != (state, nickname):
+        value = {"state": state, "nickname": nickname} if nickname else state
+        atomic_json(paths.DATA_DIR / "twitter-login.json", value)
+
+
+def _remember_account(account):
+    try:
+        label = account.inner_text(timeout=800)
+    except scraper.PlaywrightError:
+        label = ""
+    name = next((line.strip() for line in label.splitlines() if line.strip()), "")
+    _save_login_state("done", name[:80])
 
 
 def _cooldown_until():
@@ -131,12 +149,12 @@ def _manual_login(executable, profile, timeout_s):
 
 
 @contextmanager
-def browser(wait_s=30, *, manual=None, timeout_s=300):
+def browser(wait_s=30, *, interactive=False, manual=None, timeout_s=300):
     root = paths.DATA_DIR
     root.mkdir(parents=True, exist_ok=True)
     with file_lock(root / "twitter-browser.guard", timeout=wait_s):
         _check_cooldown()
-        # X served the login page in visible Chrome while headless Chrome got HTTP 403.
+        headless = not interactive and settings.load()["browser_window"] == "background"
         # Never reopen an existing Playwright profile with a different keychain.
         native = root / "twitter-chrome"
         if manual:
@@ -144,7 +162,7 @@ def browser(wait_s=30, *, manual=None, timeout_s=300):
         options = {"profile_dir": root / "twitter-profile"}
         if sys.platform == "darwin" and native.is_dir():
             options = {"profile_dir": native, "system_keychain": True}
-        with scraper._browser_context(headless=False, **options) as ctx:
+        with scraper._browser_context(headless=headless, **options) as ctx:
             yield ctx.pages[0] if ctx.pages else ctx.new_page()
 
 
@@ -169,6 +187,8 @@ def _open(page, url, post=False):
         _record_limit(response)
         _check_cooldown()
         raise BrowseError(LIMITED)
+    if status == 403 and settings.load()["browser_window"] == "background" and (post or "/search?" in url):
+        raise BrowseError("X 拒绝了后台访问（HTTP 403）。可在设置中选择「显示浏览器窗口」后重试。")
     if post and status in (404, 410):
         raise BrowseError("找不到这篇 X 帖子，可能已删除或无法访问。")
     if status is not None and status >= 400:
@@ -178,13 +198,13 @@ def _open(page, url, post=False):
 def login(timeout_s=300):
     """Let the user enter credentials and complete any checks on x.com."""
     manual = manual_chrome() if login_state() != "done" else None
-    with browser(wait_s=0, manual=manual, timeout_s=timeout_s) as page:
+    with browser(wait_s=0, interactive=True, manual=manual, timeout_s=timeout_s) as page:
         try:
             _open(page, HOME + "/home")
             account = page.locator(ACCOUNT + ":visible").first
             try:
                 account.wait_for(timeout=15000 if manual else 3000)
-                _save_login_state("done")
+                _remember_account(account)
                 return
             except scraper.PlaywrightTimeout:
                 pass
@@ -195,7 +215,7 @@ def login(timeout_s=300):
                 _open(page, HOME + "/i/flow/login")
             try:
                 account.wait_for(timeout=timeout_s * 1000)
-                _save_login_state("done")
+                _remember_account(account)
             except scraper.PlaywrightTimeout as exc:
                 raise BrowseError("X 登录超时，请再试一次。") from exc
         except scraper.PlaywrightError as exc:
@@ -225,10 +245,12 @@ def _ready(page, target, limited, search=False):
         if _login_required(page):
             _save_login_state("expired")
             raise BrowseError(LOGIN_REQUIRED)
-        if ready.is_visible():
-            return True
-        if terminal.first.is_visible():
-            return False
+        found = ready.is_visible()
+        if found or terminal.first.is_visible():
+            account = page.locator(ACCOUNT + ":visible").first
+            if account.is_visible():
+                _remember_account(account)
+            return found
         if time.monotonic() >= deadline:
             raise BrowseError("X 网页未能加载帖子，请在 Chrome 中确认页面可以打开。")
         page.wait_for_timeout(200)

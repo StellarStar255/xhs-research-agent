@@ -80,6 +80,10 @@ class FrontendTests(IsolatedTest):
                     for page in (gui, web):
                         page.goto(url)
                         expect(page.locator('.login-card')).to_be_visible()
+                    button = gui.locator('#twitterLogin button')
+                    label = gui.locator('#twitterLoginText')
+                    expect(label).to_have_text('未登录 X')
+                    expect(button).to_be_enabled()
                     gui.route('**/api/login/twitter', lambda route: route.fulfill(
                         json={'state': 'waiting', 'message': ''}))
                     status_codes = iter([503, 200])
@@ -90,7 +94,19 @@ class FrontendTests(IsolatedTest):
 
                     gui.route('**/api/login/twitter/status', twitter_status)
                     gui.locator('#twitterLogin button').click()
-                    expect(gui.locator('#twitterLoginText')).to_have_text('已登录 X', timeout=12000)
+                    expect(gui.locator('#twitterLogin .dot.waiting')).to_be_visible()
+                    expect(button).to_be_disabled()
+                    expect(label).to_have_text('已登录 X', timeout=12000)
+                    expect(gui.locator('#twitterLogin .dot.on')).to_be_visible()
+                    expect(button).to_be_hidden()
+                    twitter._save_login_state('done', '风筝书店')
+                    web.bring_to_front()
+                    expect(web.locator('#twitterLoginText')).to_have_text('已登录 X：风筝书店', timeout=10000)
+                    twitter._save_login_state('expired')
+                    expect(web.locator('#twitterLoginText')).to_have_text('X 登录已过期', timeout=10000)
+                    expect(web.locator('#twitterLogin .dot.off')).to_be_visible()
+                    expect(web.locator('#twitterLogin button')).to_have_text('重新登录')
+                    gui.bring_to_front()
                     expect(gui.locator('.login-card')).to_be_visible()
                     expect(gui.locator('#loginText')).to_have_text('未登录小红书')
                     closed = 'X 登录窗口已关闭，请点「登录 X」重试。'

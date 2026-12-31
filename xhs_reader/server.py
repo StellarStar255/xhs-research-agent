@@ -821,11 +821,11 @@ def twitter_login_status():
     from . import twitter
     with _login_lock:
         if _twitter_login["state"] in ("idle", "done"):
-            observed = twitter.login_state()
+            observed, nickname = twitter.login_info()
             if observed == "expired":
-                return {"state": "expired", "message": "X 登录已过期或尚未登录"}
+                return {"state": "expired", "message": "X 登录已过期"}
             if observed == "done":
-                return {"state": "done", "message": "已登录 X"}
+                return {"state": "done", "message": "已登录 X", "nickname": nickname}
         return {"state": _twitter_login["state"], "message": _twitter_login["message"]}
 
 

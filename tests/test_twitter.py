@@ -14,6 +14,7 @@ class TwitterTests(IsolatedTest):
         profile = self.tmp / "twitter-chrome"
         page = Mock()
         page.goto.return_value.status = 200
+        page.locator.return_value.first.inner_text.return_value = "纸船书屋\n@paperboat"
         context = Mock(pages=[page])
         with patch.object(twitter.sys, "platform", "darwin"), \
                 patch.object(twitter, "manual_chrome", return_value="chrome"), \
@@ -26,7 +27,8 @@ class TwitterTests(IsolatedTest):
             start.assert_called_once_with(headless=False, profile_dir=profile, system_keychain=True)
             with twitter.browser():
                 pass
-            start.assert_called_with(headless=False, profile_dir=profile, system_keychain=True)
+            start.assert_called_with(headless=True, profile_dir=profile, system_keychain=True)
+            self.assertEqual(twitter.login_info(), ("done", "纸船书屋"))
             run.assert_called_once()
             page.locator.return_value.first.wait_for.side_effect = scraper.PlaywrightTimeout("missing")
             with self.assertRaisesRegex(twitter.BrowseError, "未确认"):
@@ -51,7 +53,30 @@ class TwitterTests(IsolatedTest):
                     self.assertIs(page, context.pages[0])
                     with self.assertRaises(TimeoutError), twitter.browser(wait_s=0):
                         pass
-                start.assert_called_once_with(headless=False, profile_dir=self.tmp / "twitter-profile")
+                start.assert_called_once_with(headless=True, profile_dir=self.tmp / "twitter-profile")
+                twitter.settings.update(lambda s: s.update(browser_window="visible"))
+                with twitter.browser():
+                    pass
+                start.assert_called_with(headless=False, profile_dir=self.tmp / "twitter-profile")
+
+    def test_legacy_login_and_expiration(self):
+        twitter.atomic_json(self.tmp / "twitter-login.json", "done")
+        self.assertEqual(twitter.login_info(), ("done", ""))
+        twitter._save_login_state("done", "书架")
+        self.assertEqual(server.twitter_login_status()["nickname"], "书架")
+        twitter._save_login_state("expired")
+        self.assertEqual(twitter.login_info(), ("expired", ""))
+        self.assertNotIn("nickname", server.twitter_login_status())
+
+    def test_background_denial_is_reported_without_retry(self):
+        page = Mock()
+        page.goto.return_value.status = 403
+        with patch.object(twitter, "browser", return_value=nullcontext(page)) as opened:
+            with self.assertRaisesRegex(twitter.BrowseError, "显示浏览器窗口"):
+                twitter.search("books")
+            opened.assert_called_once()
+            page.goto.assert_called_once()
+
 
     def test_login_output_and_limits_are_independent(self):
         runner = ToolRunner()
@@ -153,7 +178,7 @@ class TwitterTests(IsolatedTest):
             </article>"""
 
         login = '<script>setTimeout(() => document.body.innerHTML = ' \
-                '\'<div data-testid="SideNav_AccountSwitcher_Button">账号</div>\', 150)</script>'
+                '\'<div data-testid="SideNav_AccountSwitcher_Button">纸船书屋<br>@paperboat</div>\', 150)</script>'
         posts = article(123, "目标正文") + article(456, "回复")
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(channel="chrome", headless=True)
@@ -191,6 +216,7 @@ class TwitterTests(IsolatedTest):
                 with patch.object(twitter, "browser", side_effect=lambda **_: nullcontext(page)):
                     twitter.login(timeout_s=3)
                     self.assertTrue(page.url.endswith("/home"))
+                    self.assertEqual(twitter.login_info(), ("done", "纸船书屋"))
                     self.assertEqual(len(twitter.search("中文关键词")), 2)
                     self.assertIn("中文关键词", page.locator("body").evaluate(
                         "() => new URL(location.href).searchParams.get('q')"))
@@ -207,6 +233,10 @@ class TwitterTests(IsolatedTest):
                         twitter.search("expired")
                     with patch.object(server, "_twitter_login", {"state": "done", "message": "已登录 X"}):
                         self.assertEqual(server.twitter_login_status()["state"], "expired")
+                    twitter._save_login_state("done", "纸船书屋")
+                    with self.assertRaisesRegex(twitter.BrowseError, "X_LOGIN_REQUIRED"):
+                        twitter.read("https://x.com/expired/status/987")
+                    self.assertEqual(server.twitter_login_status()["state"], "expired")
                     with self.assertRaisesRegex(twitter.BrowseError, "X_LIMITED"):
                         twitter.search("limited")
                     with self.assertRaisesRegex(twitter.BrowseError, "X_LIMITED"):
