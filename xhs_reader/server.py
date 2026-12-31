@@ -803,6 +803,7 @@ def login_status():
 
 
 def _finish_twitter_login(p):
+    from . import twitter
     try:
         out, _ = p.communicate()
     except OSError:
@@ -813,15 +814,22 @@ def _finish_twitter_login(p):
         done = p.returncode == 0 and "已登录 X" in out.splitlines()
         details = [line for line in out.strip().splitlines() if not line.startswith("[PYI-")]
         message = "已登录 X" if done else (details or ["X 登录没有完成，请重试。"])[-1][:200]
-        _twitter_login.update(state="done" if done else "failed", message=message, proc=None)
+        # Keep the actionable failure until a subsequent browser observation changes it.
+        _twitter_login.update(state="done" if done else "failed", message=message, proc=None,
+                              failed_at_state=None if done else twitter.login_info())
 
 
 @app.get("/api/login/twitter/status")
 def twitter_login_status():
     from . import twitter
     with _login_lock:
-        if _twitter_login["state"] in ("idle", "done"):
+        if _twitter_login["state"] != "waiting":
             observed, nickname = twitter.login_info()
+            if (_twitter_login["state"] == "failed"
+                    and _twitter_login.get("failed_at_state") != (observed, nickname)):
+                _twitter_login.update(state="idle", message="")
+            if _twitter_login["state"] == "failed":
+                return {"state": "failed", "message": _twitter_login["message"]}
             if observed == "expired":
                 return {"state": "expired", "message": "X 登录已过期"}
             if observed == "done":

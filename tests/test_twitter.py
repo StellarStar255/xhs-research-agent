@@ -68,6 +68,20 @@ class TwitterTests(IsolatedTest):
         self.assertEqual(twitter.login_info(), ("expired", ""))
         self.assertNotIn("nickname", server.twitter_login_status())
 
+    def test_later_observation_supersedes_failed_login(self):
+        browser = Mock(returncode=1)
+        browser.communicate.return_value = ("登录窗口已关闭", None)
+        state = {"proc": browser, "state": "waiting", "message": ""}
+        twitter._save_login_state("expired")
+        with patch.object(server, "_twitter_login", state):
+            self.assertEqual(server.twitter_login_status()["state"], "waiting")
+            server._finish_twitter_login(browser)
+            self.assertEqual(server.twitter_login_status()["message"], "登录窗口已关闭")
+            twitter._save_login_state("done", "纸船书屋")
+            self.assertEqual(server.twitter_login_status()["nickname"], "纸船书屋")
+            twitter._save_login_state("expired")
+            self.assertEqual(server.twitter_login_status()["state"], "expired")
+
     def test_background_denial_is_reported_without_retry(self):
         page = Mock()
         page.goto.return_value.status = 403
