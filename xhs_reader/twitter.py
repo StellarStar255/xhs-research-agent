@@ -1,10 +1,14 @@
 """Read public X posts through a separate, locally signed-in Chrome profile."""
 import json
+import os
+import subprocess
+import sys
 import re
 import time
 from contextlib import contextmanager
 from datetime import datetime
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from . import paths, scraper
@@ -95,14 +99,52 @@ def post_url(value):
     raise BrowseError("请提供 x.com 或 twitter.com 的原帖链接。")
 
 
+def manual_chrome():
+    if sys.platform != "darwin" or os.getenv("XHS_BROWSER_CHANNEL", "chrome") != "chrome":
+        return None
+    for base in (Path("/Applications"), Path.home() / "Applications"):
+        executable = base / "Google Chrome.app/Contents/MacOS/Google Chrome"
+        if executable.is_file():
+            return executable
+    return None
+
+
+def _manual_login(executable, profile, timeout_s):
+    profile.mkdir(mode=0o700, exist_ok=True)
+    # Chrome itself handles stale locks left after a crash.
+    try:
+        pid = int(str((profile / "SingletonLock").readlink()).rsplit("-", 1)[-1])
+        if pid > 0:
+            os.kill(pid, 0)
+            raise BrowseError("请先在 X 专用 Chrome 窗口按 ⌘Q 退出，再点「登录 X」。")
+    except (OSError, ValueError, OverflowError):
+        pass
+    proc = subprocess.Popen([str(executable), f"--user-data-dir={profile}", "--no-first-run",
+                             "--no-default-browser-check", HOME + "/"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        code = proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired as exc:
+        raise BrowseError("登录等待超时。请在 X 专用窗口按 ⌘Q 退出后重试。") from exc
+    if code:
+        raise BrowseError("X 专用 Chrome 未正常退出，请重试。")
+
+
 @contextmanager
-def browser(wait_s=30):
+def browser(wait_s=30, *, manual=None, timeout_s=300):
     root = paths.DATA_DIR
     root.mkdir(parents=True, exist_ok=True)
     with file_lock(root / "twitter-browser.guard", timeout=wait_s):
         _check_cooldown()
         # X served the login page in visible Chrome while headless Chrome got HTTP 403.
-        with scraper._browser_context(headless=False, profile_dir=root / "twitter-profile") as ctx:
+        # Never reopen an existing Playwright profile with a different keychain.
+        native = root / "twitter-chrome"
+        if manual:
+            _manual_login(manual, native, timeout_s)
+        options = {"profile_dir": root / "twitter-profile"}
+        if sys.platform == "darwin" and native.is_dir():
+            options = {"profile_dir": native, "system_keychain": True}
+        with scraper._browser_context(headless=False, **options) as ctx:
             yield ctx.pages[0] if ctx.pages else ctx.new_page()
 
 
@@ -135,16 +177,20 @@ def _open(page, url, post=False):
 
 def login(timeout_s=300):
     """Let the user enter credentials and complete any checks on x.com."""
-    with browser(wait_s=0) as page:
+    manual = manual_chrome() if login_state() != "done" else None
+    with browser(wait_s=0, manual=manual, timeout_s=timeout_s) as page:
         try:
             _open(page, HOME + "/home")
             account = page.locator(ACCOUNT + ":visible").first
             try:
-                account.wait_for(timeout=3000)
+                account.wait_for(timeout=15000 if manual else 3000)
                 _save_login_state("done")
                 return
             except scraper.PlaywrightTimeout:
                 pass
+            if manual or (paths.DATA_DIR / "twitter-chrome").is_dir():
+                _save_login_state("expired")
+                raise BrowseError("未确认 X 登录。请在专用 Chrome 登录，看到首页后按 ⌘Q 退出。")
             if not _login_required(page):
                 _open(page, HOME + "/i/flow/login")
             try:

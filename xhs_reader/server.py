@@ -761,7 +761,12 @@ def _start_login(state, command, finish, wait_error):
                                    stderr=subprocess.STDOUT, text=True)
             except OSError as e:
                 raise HTTPException(503, f"无法启动登录程序：{e}") from e
-            state.update(state="waiting", message="", proc=p)
+            message = ""
+            if command == "x-login":
+                from . import twitter
+                if twitter.manual_chrome() and twitter.login_state() != "done":
+                    message = "登录后在专用 Chrome 按 ⌘Q 退出"
+            state.update(state="waiting", message=message, proc=p)
             try:
                 threading.Thread(target=finish, args=(p,), daemon=True).start()
             except RuntimeError:

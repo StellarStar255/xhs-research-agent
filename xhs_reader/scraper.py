@@ -184,9 +184,13 @@ def browser(headless=True, wait_s=900):
 
 
 @contextmanager
-def _browser_context(headless, profile_dir=None):
+def _browser_context(headless, profile_dir=None, *, system_keychain=False):
     with sync_playwright() as p:
         channel, _ = _pick_browser(p)
+        ignored = ["--no-sandbox"]
+        if system_keychain:
+            # Match the credential store of a manually opened Chrome profile.
+            ignored.extend(["--use-mock-keychain", "--password-store=basic"])
         ctx = p.chromium.launch_persistent_context(
             str(PROFILE_DIR if profile_dir is None else profile_dir),
             channel=channel,
@@ -196,7 +200,7 @@ def _browser_context(headless, profile_dir=None):
             # Keep Chrome's sandbox on (Playwright adds --no-sandbox by default). No flags
             # that hide automation and no user-agent override: this is a plain, visible
             # automated Chrome using the user's own login.
-            ignore_default_args=["--no-sandbox"],
+            ignore_default_args=ignored,
         )
         try:
             yield ctx

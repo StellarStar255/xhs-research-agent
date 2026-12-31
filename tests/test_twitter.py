@@ -10,6 +10,30 @@ from xhs_reader.tools import ToolRunner
 
 
 class TwitterTests(IsolatedTest):
+    def test_manual_login_and_reads_share_system_keychain(self):
+        profile = self.tmp / "twitter-chrome"
+        page = Mock()
+        page.goto.return_value.status = 200
+        context = Mock(pages=[page])
+        with patch.object(twitter.sys, "platform", "darwin"), \
+                patch.object(twitter, "manual_chrome", return_value="chrome"), \
+                patch.object(twitter.subprocess, "Popen") as run, \
+                patch.object(scraper, "_browser_context", side_effect=lambda **kw: nullcontext(context)) as start:
+            run.return_value.wait.return_value = 0
+            twitter.login()
+            self.assertEqual(twitter.login_state(), "done")
+            self.assertIn(f"--user-data-dir={profile}", run.call_args.args[0])
+            start.assert_called_once_with(headless=False, profile_dir=profile, system_keychain=True)
+            with twitter.browser():
+                pass
+            start.assert_called_with(headless=False, profile_dir=profile, system_keychain=True)
+            run.assert_called_once()
+            page.locator.return_value.first.wait_for.side_effect = scraper.PlaywrightTimeout("missing")
+            with self.assertRaisesRegex(twitter.BrowseError, "未确认"):
+                twitter.login()
+            self.assertEqual(twitter.login_state(), "expired")
+            run.assert_called_once()
+
     def test_closed_login_window_has_a_retry_message(self):
         page = Mock()
         page.goto.side_effect = scraper.PlaywrightError("Target page has been closed")
